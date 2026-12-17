@@ -360,14 +360,14 @@ public partial class MainWindow : Window
 
         entry.UseCount++;
         entry.LastUsedAt = Store.NowMs();
-        Store.SaveEntries(_entries);
+        SaveEntries();
     }
 
     private void TogglePin(Entry entry)
     {
         entry.Pin = !entry.Pin;
         entry.UpdatedAt = Store.NowMs();
-        Store.SaveEntries(_entries);
+        SaveEntries();
         RefreshQuick();
     }
 
@@ -411,8 +411,28 @@ public partial class MainWindow : Window
             else _entries.Add(result);
         }
         result.UpdatedAt = now;
-        Store.SaveEntries(_entries);
+
+        if (!SaveEntries())
+        {
+            _entries.Remove(result);
+            return;
+        }
         RefreshQuick();
+    }
+
+    private bool SaveEntries()
+    {
+        try
+        {
+            Store.SaveEntries(_entries);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex);
+            Error("保存失败：" + App.Describe(ex) + "\n\n数据目录：\n" + Store.DataDir);
+            return false;
+        }
     }
 
     private void RemoveEntry(Entry entry)
@@ -421,7 +441,7 @@ public partial class MainWindow : Window
             MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return;
         _entries.Remove(entry);
-        Store.SaveEntries(_entries);
+        SaveEntries();
         RefreshQuick();
         ShowToast($"已删除「{entry.Name}」");
     }
