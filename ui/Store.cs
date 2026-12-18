@@ -5,8 +5,60 @@ namespace MiaoShell;
 
 public static class Store
 {
-    public static string DataDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "miaoshell");
+    private static string? _dataDir;
+
+    /// <summary>
+    /// 数据目录：优先 %APPDATA%\miaoshell；写不进去时退到程序同级的 miaoshell-data，
+    /// 保证在受限环境（例如沙箱里启动）也能存下来。
+    /// </summary>
+    public static string DataDir => _dataDir ??= ResolveDataDir();
+
+    private static string ResolveDataDir()
+    {
+        var candidates = new List<string>();
+
+        try
+        {
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!string.IsNullOrEmpty(roaming)) candidates.Add(Path.Combine(roaming, "miaoshell"));
+        }
+        catch
+        {
+            // 忽略
+        }
+
+        try
+        {
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "miaoshell-data"));
+        }
+        catch
+        {
+            // 忽略
+        }
+
+        foreach (var dir in candidates)
+        {
+            if (IsWritable(dir)) return dir;
+        }
+
+        return candidates.Count > 0 ? candidates[0] : Path.Combine(AppContext.BaseDirectory, "miaoshell-data");
+    }
+
+    private static bool IsWritable(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var probe = Path.Combine(dir, ".write-probe");
+            File.WriteAllText(probe, "x");
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static string EntriesPath => Path.Combine(DataDir, "entries.json");
 

@@ -1,12 +1,47 @@
 use crate::model::{Entry, Settings};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
+/// 数据目录：优先 %APPDATA%\miaoshell；如果那里写不进去（例如在受限环境里运行），
+/// 就退到程序同级的 miaoshell-data，保证至少能存下来。
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("miaoshell")
+    static CACHE: OnceLock<PathBuf> = OnceLock::new();
+    CACHE.get_or_init(resolve_data_dir).clone()
+}
+
+fn resolve_data_dir() -> PathBuf {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(base) = std::env::var_os("APPDATA") {
+        candidates.push(PathBuf::from(base).join("miaoshell"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("miaoshell-data"));
+        }
+    }
+
+    for dir in &candidates {
+        if is_writable_dir(dir) {
+            return dir.clone();
+        }
+    }
+
+    candidates
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| PathBuf::from("miaoshell-data"))
+}
+
+fn is_writable_dir(dir: &PathBuf) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".write-probe");
+    let ok = fs::write(&probe, b"x").is_ok();
+    let _ = fs::remove_file(&probe);
+    ok
 }
 
 pub fn entries_path() -> PathBuf {
