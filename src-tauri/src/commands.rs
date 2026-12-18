@@ -1,4 +1,4 @@
-use crate::model::{now_ms, Entry, Settings};
+﻿use crate::model::{now_ms, Entry, Settings};
 use crate::store::{self, Store};
 use crate::{init, launcher, AppState};
 use serde::Serialize;
@@ -22,6 +22,7 @@ pub struct AppInfo {
 
 #[tauri::command]
 pub fn list_entries(state: State<AppState>) -> Result<Vec<Entry>, String> {
+    crate::log::log("cmd list_entries (frontend is running)");
     Ok(lock(&state)?.entries.clone())
 }
 
@@ -145,6 +146,7 @@ pub fn install_shell() -> Result<String, String> {
 
 #[tauri::command]
 pub fn app_info() -> AppInfo {
+    crate::log::log("cmd app_info (frontend is running)");
     let profile = init::primary_profile()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "未找到".into());

@@ -40,6 +40,14 @@ fn main() {
                 builder = builder.additional_browser_args(&args);
             }
 
+            // Tauri 在 Windows 上默认把 WebView2 数据目录放在 %LOCALAPPDATA%\<identifier>；
+            // 那里写不进去时 create_dir_all 会失败，导致 "Failed to setup app: 拒绝访问"。
+            // 这里显式指定到我们自己的、已经确认可写的数据目录下。
+            let webview_dir = store::data_dir().join("webview");
+            let _ = std::fs::create_dir_all(&webview_dir);
+            log::log(&format!("webview data dir: {}", webview_dir.display()));
+            builder = builder.data_directory(webview_dir);
+
             match builder.build() {
                 Ok(_) => log::log("setup: window built OK"),
                 Err(err) => {
