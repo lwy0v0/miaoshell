@@ -2,6 +2,7 @@ pub mod cli;
 pub mod commands;
 pub mod init;
 pub mod launcher;
+pub mod log;
 pub mod model;
 pub mod store;
 
