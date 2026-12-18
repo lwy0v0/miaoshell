@@ -2,7 +2,9 @@
 node_modules/
 dist/
 .npm-cache/
+.pnpm-store/
 src-tauri/target/
+src-tauri/gen/
 
 # 个人数据：自己的快捷命令 / 设置，不要上传
 entries.json
