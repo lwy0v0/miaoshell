@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
+import { listen } from "@tauri-apps/api/event";
+import TerminalPane from "./components/TerminalPane.vue";
 import * as api from "./api";
 import { defaultSettings, emptyEntry } from "./types";
 import type { AppInfo, Entry, Settings } from "./types";
 
-const page = ref<"entries" | "settings">("entries");
+interface TermTab {
+  id: string;
+  title: string;
+  exited: boolean;
+}
+
+const tabs = ref<TermTab[]>([]);
+const activeId = ref("");
+let terminalSeq = 0;
+
 const entries = ref<Entry[]>([]);
 const settings = ref<Settings>({ ...defaultSettings });
 const info = ref<AppInfo | null>(null);
@@ -12,6 +23,7 @@ const query = ref("");
 const toast = ref<{ text: string; kind: "ok" | "err" } | null>(null);
 let toastTimer: number | undefined;
 
+const settingsOpen = ref(false);
 const showForm = ref(false);
 const editingId = ref("");
 const form = ref<Entry>(emptyEntry());
@@ -71,6 +83,37 @@ async function boot() {
     notify(String(err), "err");
   }
   applyTheme(settings.value.theme);
+  if (!tabs.value.length) await newTerminal();
+}
+
+async function newTerminal(shell?: string, dir?: string, command?: string, title?: string) {
+  try {
+    const id = await api.ptySpawn({
+      shell: shell || settings.value.shell || "powershell",
+      dir: dir || "",
+      command: command || "",
+      cols: 100,
+      rows: 30,
+    });
+    terminalSeq += 1;
+    tabs.value.push({ id, title: title || `终端 ${terminalSeq}`, exited: false });
+    activeId.value = id;
+  } catch (err) {
+    notify(String(err), "err");
+  }
+}
+
+async function closeTab(id: string) {
+  void api.ptyClose(id).catch(() => undefined);
+  tabs.value = tabs.value.filter((t) => t.id !== id);
+  if (activeId.value === id) {
+    activeId.value = tabs.value[0]?.id ?? "";
+  }
+  if (!tabs.value.length) await newTerminal();
+}
+
+async function runEntryInTab(e: Entry) {
+  await newTerminal(e.shell || settings.value.shell, e.dir, e.command, e.name);
 }
 
 function openCreate() {
@@ -145,16 +188,6 @@ async function browse() {
   }
 }
 
-async function run(e: Entry, mode: "tab" | "window") {
-  try {
-    await api.runEntry(e.id, mode);
-    await refresh();
-    notify(`已启动「${e.name}」`);
-  } catch (err) {
-    notify(String(err), "err");
-  }
-}
-
 async function openDir(e: Entry) {
   try {
     await api.openDir(e.id);
@@ -217,162 +250,108 @@ function onKey(e: KeyboardEvent) {
   if (ctrl && e.key.toLowerCase() === "n") {
     e.preventDefault();
     openCreate();
-  } else if (e.key === "Escape" && showForm.value) {
-    closeForm();
+  } else if (e.key === "Escape") {
+    if (showForm.value) closeForm();
+    else if (settingsOpen.value) settingsOpen.value = false;
   }
 }
 
 onMounted(() => {
   window.addEventListener("keydown", onKey);
+  void listen<{ id: string }>("pty-exit", (event) => {
+    const tab = tabs.value.find((t) => t.id === event.payload.id);
+    if (tab) tab.exited = true;
+  });
   void boot();
 });
 </script>
 
 <template>
   <div class="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="logo">›_</div>
-        <div>
-          <div class="brand-name">miaoshell</div>
-          <div class="brand-ver">v{{ info?.version ?? "0.1.0" }}</div>
-        </div>
-      </div>
-
-      <nav class="nav">
-        <button class="nav-item" :class="{ active: page === 'entries' }" @click="page = 'entries'">
-          <span class="nav-ico">▸</span> 启动项
-          <span class="nav-count">{{ entries.length }}</span>
-        </button>
-        <button class="nav-item" :class="{ active: page === 'settings' }" @click="page = 'settings'">
-          <span class="nav-ico">⚙</span> 设置
-        </button>
-      </nav>
-
-      <div class="side-tip">
-        <div class="side-tip-title">终端里用</div>
-        <code class="side-code">ms 名称</code>
-        <code class="side-code">ms -List</code>
-        <code class="side-code">ms -Add 名称 命令</code>
-      </div>
-    </aside>
-
     <main class="main">
-      <template v-if="page === 'entries'">
-        <header class="topbar">
-          <input v-model="query" class="input search" placeholder="搜索名称、目录、命令…" />
-          <button class="btn primary" @click="openCreate">＋ 新建</button>
-        </header>
+      <header class="tabbar">
+        <div
+          v-for="t in tabs"
+          :key="t.id"
+          class="tab"
+          :class="{ active: t.id === activeId }"
+          @click="activeId = t.id"
+        >
+          <span class="tab-dot" :class="{ dead: t.exited }"></span>
+          <span class="tab-title">{{ t.title }}</span>
+          <button class="tab-x" title="关闭" @click.stop="closeTab(t.id)">✕</button>
+        </div>
+        <button class="tab-new" title="新终端" @click="newTerminal()">＋</button>
+        <div class="tab-spacer"></div>
+        <button class="btn ghost sm" @click="settingsOpen = true">⚙ 设置</button>
+      </header>
 
-        <section class="content">
-          <div v-if="grouped.length" class="groups">
-            <div v-for="g in grouped" :key="g.name" class="group">
-              <div class="group-title">{{ g.name }}</div>
-              <div v-for="e in g.items" :key="e.id" class="row">
-                <div class="row-main">
-                  <div class="row-name">
-                    <span v-if="e.pin" class="star">★</span>{{ e.name }}
-                    <span v-if="e.description" class="row-desc">{{ e.description }}</span>
-                  </div>
-                  <div class="row-lines">
-                    <span class="mono dim">{{ e.dir }}</span>
-                    <span v-if="e.command" class="mono cmd">{{ e.command }}</span>
-                  </div>
-                </div>
-                <div class="row-actions">
-                  <button class="btn primary sm" @click="run(e, 'tab')">启动</button>
-                  <button class="btn ghost sm" @click="run(e, 'window')">新窗</button>
-                  <button class="btn ghost sm" @click="openDir(e)">目录</button>
-                  <button class="btn ghost sm" @click="togglePin(e)">{{ e.pin ? "取消置顶" : "置顶" }}</button>
-                  <button class="btn ghost sm" @click="openEdit(e)">编辑</button>
-                  <button class="btn ghost danger sm" @click="removeEntry(e)">删除</button>
-                </div>
+      <div class="term-area">
+        <TerminalPane
+          v-for="t in tabs"
+          v-show="t.id === activeId"
+          :key="t.id"
+          :session-id="t.id"
+          :active="t.id === activeId"
+        />
+      </div>
+    </main>
+
+    <aside class="side">
+      <div class="side-head">
+        <input v-model="query" class="input search" placeholder="搜索启动项…" />
+        <button class="btn primary sm" title="新建启动项" @click="openCreate">＋</button>
+      </div>
+
+      <div class="quick">
+        <div v-if="!grouped.length" class="side-empty">
+          {{ entries.length ? "没有匹配项" : "还没有启动项，点 ＋ 新建" }}
+        </div>
+        <div v-for="g in grouped" :key="g.name" class="group">
+          <div class="group-title">{{ g.name }}</div>
+          <div v-for="e in g.items" :key="e.id" class="qrow" @click="runEntryInTab(e)">
+            <div class="qmain">
+              <div class="qname">
+                <span v-if="e.pin" class="star">★</span>{{ e.name }}
               </div>
+              <div class="qdir mono">{{ e.dir }}</div>
+              <div v-if="e.command" class="qcmd mono">{{ e.command }}</div>
+            </div>
+            <div class="qbtns">
+              <button class="qb" title="在终端里运行" @click.stop="runEntryInTab(e)">▶</button>
+              <button class="qb" title="编辑" @click.stop="openEdit(e)">✎</button>
+              <button class="qb" title="打开目录" @click.stop="openDir(e)">📁</button>
+              <button class="qb" title="置顶" @click.stop="togglePin(e)">★</button>
+              <button class="qb danger" title="删除" @click.stop="removeEntry(e)">✕</button>
             </div>
           </div>
-
-          <div v-else class="empty">
-            <div class="empty-glyph">›_</div>
-            <template v-if="entries.length === 0">
-              <h2>还没有启动项</h2>
-              <p>把常去的项目和要跑的命令存下来，以后在终端一条 ms 名称 就能直达。</p>
-            </template>
-            <template v-else>
-              <h2>没有匹配「{{ query }}」</h2>
-              <p>换个关键词，或者清空搜索。</p>
-            </template>
-            <button class="btn primary" @click="openCreate">＋ 新建第一个</button>
-          </div>
-        </section>
-      </template>
-
-      <section v-else class="settings">
-        <h1>设置</h1>
-
-        <div class="panel">
-          <h2>打开方式</h2>
-          <div class="choice-row">
-            <button class="choice" :class="{ active: settings.launch_mode !== 'window' }"
-                    @click="updateSettings({ launch_mode: 'tab' })">
-              <b>新标签页</b><span>在 Windows Terminal 里开一个标签</span>
-            </button>
-            <button class="choice" :class="{ active: settings.launch_mode === 'window' }"
-                    @click="updateSettings({ launch_mode: 'window' })">
-              <b>新窗口</b><span>每次单独开一个终端窗口</span>
-            </button>
-          </div>
-          <label class="check">
-            <input type="checkbox" :checked="settings.use_windows_terminal"
-                   @change="updateSettings({ use_windows_terminal: ($event.target as HTMLInputElement).checked })" />
-            使用 Windows Terminal（{{ info?.wt_available ? "已检测到 wt.exe" : "未检测到，将退回 powershell.exe" }}）
-          </label>
-          <label class="row-inline">
-            默认 Shell
-            <select class="input small" :value="settings.shell"
-                    @change="updateSettings({ shell: ($event.target as HTMLSelectElement).value })">
-              <option value="powershell">powershell</option>
-              <option value="pwsh">pwsh</option>
-              <option value="cmd">cmd</option>
-            </select>
-          </label>
         </div>
+      </div>
 
-        <div class="panel">
-          <h2>外观</h2>
-          <div class="choice-row">
-            <button class="choice" :class="{ active: settings.theme !== 'light' }"
-                    @click="updateSettings({ theme: 'dark' })"><b>深色</b><span>默认</span></button>
-            <button class="choice" :class="{ active: settings.theme === 'light' }"
-                    @click="updateSettings({ theme: 'light' })"><b>浅色</b><span>亮色界面</span></button>
-          </div>
+      <div class="term-list">
+        <div class="group-title">终端列表</div>
+        <div
+          v-for="(t, i) in tabs"
+          :key="t.id"
+          class="trow"
+          :class="{ active: t.id === activeId }"
+          @click="activeId = t.id"
+        >
+          <span class="tnum">{{ i + 1 }}</span>
+          <span class="tname">{{ t.title }}</span>
+          <span v-if="t.exited" class="tdead">已退出</span>
+          <button class="qb danger" title="关闭" @click.stop="closeTab(t.id)">✕</button>
         </div>
-
-        <div class="panel">
-          <h2>PowerShell 集成</h2>
-          <p class="muted">装好之后，在任意 PowerShell 窗口执行 ms 名称 就能在当前窗口 cd 到项目并跑命令。</p>
-          <div class="kv"><span>状态</span><b :class="info?.shell_installed ? 'ok' : 'warn'">{{ info?.shell_installed ? "已安装" : "未安装" }}</b></div>
-          <div class="kv"><span>shell 脚本</span><code>{{ info?.shell_script || "-" }}</code></div>
-          <div class="kv"><span>PowerShell 配置</span><code>{{ info?.profile || "-" }}</code></div>
-          <button class="btn primary" @click="installShell">
-            {{ info?.shell_installed ? "重新安装集成" : "安装集成" }}
-          </button>
-        </div>
-
-        <div class="panel">
-          <h2>数据</h2>
-          <div class="kv"><span>启动项文件</span><code>{{ info?.data_file || "-" }}</code></div>
-          <div class="kv"><span>程序路径</span><code>{{ info?.exe || "-" }}</code></div>
-          <button class="btn" @click="revealData">打开数据目录</button>
-        </div>
-      </section>
-    </main>
+        <button class="btn ghost sm newtab" @click="newTerminal()">＋ 新终端</button>
+      </div>
+    </aside>
 
     <div v-if="showForm" class="overlay" @mousedown.self="closeForm">
       <form class="dialog" @submit.prevent="submitForm">
         <h2>{{ editingId ? "编辑启动项" : "新建启动项" }}</h2>
 
         <label>名称 *<input ref="nameEl" v-model="form.name" class="input" placeholder="不含空格，例如 ms" /></label>
-        <label>分类<input v-model="form.category" class="input" placeholder="右侧快捷运行按它分组，一般填项目名" /></label>
+        <label>分类<input v-model="form.category" class="input" placeholder="右侧按它分组，一般填项目名" /></label>
         <label>目录 *
           <div class="with-btn">
             <input v-model="form.dir" class="input mono" placeholder="D:\data\vue\miaoshell" />
@@ -401,6 +380,54 @@ onMounted(() => {
       </form>
     </div>
 
+    <div v-if="settingsOpen" class="overlay" @mousedown.self="settingsOpen = false">
+      <div class="dialog settings">
+        <h2>设置</h2>
+
+        <div class="panel">
+          <h3>新终端默认 Shell</h3>
+          <div class="choice-row">
+            <button class="choice" :class="{ active: settings.shell === 'powershell' }"
+                    @click="updateSettings({ shell: 'powershell' })"><b>PowerShell</b><span>powershell.exe</span></button>
+            <button class="choice" :class="{ active: settings.shell === 'pwsh' }"
+                    @click="updateSettings({ shell: 'pwsh' })"><b>pwsh</b><span>PowerShell 7+</span></button>
+            <button class="choice" :class="{ active: settings.shell === 'cmd' }"
+                    @click="updateSettings({ shell: 'cmd' })"><b>CMD</b><span>cmd.exe</span></button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3>外观</h3>
+          <div class="choice-row">
+            <button class="choice" :class="{ active: settings.theme !== 'light' }"
+                    @click="updateSettings({ theme: 'dark' })"><b>深色</b><span>默认</span></button>
+            <button class="choice" :class="{ active: settings.theme === 'light' }"
+                    @click="updateSettings({ theme: 'light' })"><b>浅色</b><span>亮色界面</span></button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3>PowerShell 集成</h3>
+          <p class="muted">装好后在任意 PowerShell 里执行 <code>ms 名称</code>，就在当前窗口 cd 并运行命令。</p>
+          <div class="kv"><span>状态</span><b :class="info?.shell_installed ? 'ok' : 'warn'">{{ info?.shell_installed ? "已安装" : "未安装" }}</b></div>
+          <div class="kv"><span>shell 脚本</span><code>{{ info?.shell_script || "-" }}</code></div>
+          <div class="kv"><span>PowerShell 配置</span><code>{{ info?.profile || "-" }}</code></div>
+          <button class="btn primary" @click="installShell">{{ info?.shell_installed ? "重新安装集成" : "安装集成" }}</button>
+        </div>
+
+        <div class="panel">
+          <h3>数据</h3>
+          <div class="kv"><span>启动项文件</span><code>{{ info?.data_file || "-" }}</code></div>
+          <div class="kv"><span>程序路径</span><code>{{ info?.exe || "-" }}</code></div>
+          <button class="btn" @click="revealData">打开数据目录</button>
+        </div>
+
+        <div class="dialog-foot">
+          <button class="btn primary" @click="settingsOpen = false">完成</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="toast" class="toast" :class="toast.kind">{{ toast.text }}</div>
   </div>
 </template>
@@ -408,351 +435,271 @@ onMounted(() => {
 <style scoped>
 .app {
   display: grid;
-  grid-template-columns: 200px 1fr;
+  grid-template-columns: 1fr 300px;
   height: 100vh;
-}
-
-.sidebar {
-  background: var(--bg2);
-  border-right: 1px solid var(--border);
-  padding: 16px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.brand {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
-.logo {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
-  font-family: Consolas, monospace;
-  font-weight: 700;
-}
-
-.brand-name {
-  font-weight: 650;
-}
-
-.brand-ver {
-  font-size: 11px;
-  color: var(--faint);
-  font-family: Consolas, monospace;
-}
-
-.nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 9px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.nav-item:hover {
-  background: var(--panel);
-  color: var(--text);
-}
-
-.nav-item.active {
-  background: var(--panel);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.nav-ico {
-  color: var(--accent);
-}
-
-.nav-count {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--faint);
-}
-
-.side-tip {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--panel);
-}
-
-.side-tip-title {
-  font-size: 11px;
-  color: var(--faint);
-}
-
-.side-code {
-  font-family: Consolas, monospace;
-  font-size: 12px;
-  color: var(--text);
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 6px;
+  overflow: hidden;
 }
 
 .main {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow: hidden;
+  background: #0d1117;
 }
 
-.topbar {
+.tabbar {
   display: flex;
-  gap: 10px;
-  padding: 14px 18px;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  cursor: pointer;
+  max-width: 200px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  font-size: 12.5px;
+}
+
+.tab:hover {
+  background: var(--panel);
+}
+
+.tab.active {
+  background: #0d1117;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
+}
+
+.tab-dot.dead {
+  background: var(--faint);
+}
+
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-x {
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 11px;
+}
+
+.tab-x:hover {
+  color: var(--danger);
+}
+
+.tab-new {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 8px;
+}
+
+.tab-new:hover {
+  color: var(--text);
+}
+
+.tab-spacer {
+  flex: 1;
+}
+
+.term-area {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #0d1117;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg2);
+  border-left: 1px solid var(--border);
+}
+
+.side-head {
+  display: flex;
+  gap: 6px;
+  padding: 10px 10px 8px;
   border-bottom: 1px solid var(--border);
 }
 
 .search {
   flex: 1;
-  padding: 9px 12px;
+  padding: 6px 9px;
+  font-size: 12.5px;
 }
 
-.content {
+.quick {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 16px 18px 24px;
+  padding: 8px 8px 10px;
+}
+
+.side-empty {
+  color: var(--faint);
+  font-size: 12px;
+  padding: 12px 6px;
 }
 
 .group {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .group-title {
   font-size: 11px;
   color: var(--faint);
   font-weight: 600;
-  margin: 6px 0 6px 4px;
+  margin: 4px 0 5px 4px;
 }
 
-.row {
+.qrow {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 7px 8px;
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 12px;
-  margin-bottom: 6px;
+  border-radius: 9px;
+  margin-bottom: 5px;
+  cursor: pointer;
 }
 
-.row-main {
+.qrow:hover {
+  border-color: var(--border2);
+}
+
+.qmain {
   flex: 1;
   min-width: 0;
 }
 
-.row-name {
+.qname {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .star {
   color: var(--warn);
-  margin-right: 4px;
+  margin-right: 3px;
 }
 
-.row-desc {
-  margin-left: 8px;
-  font-weight: 400;
-  font-size: 12px;
-  color: var(--faint);
-}
-
-.row-lines {
-  display: flex;
-  gap: 14px;
-  margin-top: 3px;
-  font-size: 11.5px;
-  min-width: 0;
-}
-
-.row-lines .mono {
+.qdir,
+.qcmd {
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 46%;
 }
 
-.dim {
+.qdir {
   color: var(--faint);
+  margin-top: 2px;
 }
 
-.cmd {
+.qcmd {
   color: var(--accent2);
+  margin-top: 1px;
 }
 
-.row-actions {
-  display: flex;
-  gap: 2px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.empty {
-  height: 70%;
+.qbtns {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  text-align: center;
-  color: var(--muted);
+  gap: 1px;
 }
 
-.empty-glyph {
-  font-family: Consolas, monospace;
-  font-size: 40px;
-  font-weight: 700;
-  color: var(--accent);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 4px 18px;
+.qb {
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 0 3px;
 }
 
-.empty h2 {
-  margin: 8px 0 0;
-  font-size: 17px;
+.qb:hover {
   color: var(--text);
 }
 
-.empty p {
-  margin: 0 0 10px;
-  font-size: 13px;
+.qb.danger:hover {
+  color: var(--danger);
 }
 
-.settings {
+.term-list {
+  border-top: 1px solid var(--border);
+  padding: 8px 8px 10px;
+  max-height: 40%;
   overflow-y: auto;
-  padding: 20px 22px 28px;
+}
+
+.trow {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.settings h1 {
-  margin: 0;
-  font-size: 19px;
-}
-
-.panel {
-  border: 1px solid var(--border);
-  background: var(--panel);
-  border-radius: 12px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.panel h2 {
-  margin: 0;
-  font-size: 14px;
-}
-
-.muted {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-
-.choice-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.choice {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  background: var(--bg2);
-  border-radius: 10px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 7px;
   cursor: pointer;
-}
-
-.choice span {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.choice.active {
-  border-color: var(--accent);
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.row-inline {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.input.small {
-  width: 180px;
-  padding: 5px 8px;
-}
-
-.kv {
-  display: flex;
-  gap: 10px;
   font-size: 12px;
   color: var(--muted);
-  align-items: baseline;
 }
 
-.kv > span {
-  width: 110px;
+.trow:hover {
+  background: var(--panel);
+}
+
+.trow.active {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.tnum {
+  color: var(--faint);
+  font-size: 11px;
+  width: 14px;
+}
+
+.tname {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tdead {
+  font-size: 10px;
   color: var(--faint);
 }
 
-.kv code {
-  font-size: 11.5px;
-  word-break: break-all;
-}
-
-.ok {
-  color: var(--ok);
-}
-
-.warn {
-  color: var(--warn);
+.newtab {
+  margin-top: 4px;
+  font-size: 12px;
 }
 
 .overlay {
@@ -776,6 +723,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.dialog.settings {
+  width: min(560px, 100%);
 }
 
 .dialog h2 {
@@ -813,9 +764,91 @@ onMounted(() => {
   font-size: 12.5px;
 }
 
+.panel {
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.panel h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.choice-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.choice span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.choice.active {
+  border-color: var(--accent);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.kv {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  align-items: baseline;
+}
+
+.kv > span {
+  width: 110px;
+  color: var(--faint);
+}
+
+.kv code {
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.warn {
+  color: var(--warn);
+}
+
 .toast {
   position: fixed;
-  right: 20px;
+  right: 320px;
   bottom: 20px;
   background: var(--panel);
   border: 1px solid var(--border2);

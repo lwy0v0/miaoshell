@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use miaoshell::{commands, log, store, AppState};
+use miaoshell::{commands, log, pty, store, AppState};
 use std::sync::Mutex;
 
 fn main() {
@@ -17,6 +17,7 @@ fn main() {
 
     let result = tauri::Builder::default()
         .manage(AppState(Mutex::new(state)))
+        .manage(pty::PtyManager::default())
         .setup(|app| {
             log::log("setup: creating webview window");
 
@@ -70,6 +71,10 @@ fn main() {
             commands::app_info,
             commands::reveal_data,
             commands::pick_folder,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_close,
         ])
         .run(tauri::generate_context!());
 

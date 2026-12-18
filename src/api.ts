@@ -45,3 +45,19 @@ export async function pickFolder(): Promise<string | null> {
   const result = await invoke<string | null>("pick_folder");
   return result ?? null;
 }
+
+export interface SpawnOptions {
+  shell?: string;
+  dir?: string;
+  command?: string;
+  cols?: number;
+  rows?: number;
+}
+
+export async function ptySpawn(opts: SpawnOptions): Promise<string> {
+  return invoke<string>("pty_spawn", opts as Record<string, unknown>);
+}
+
+export async function ptyClose(id: string): Promise<void> {
+  return invoke("pty_close", { id });
+}

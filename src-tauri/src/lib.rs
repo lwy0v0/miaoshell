@@ -4,6 +4,7 @@ pub mod init;
 pub mod launcher;
 pub mod log;
 pub mod model;
+pub mod pty;
 pub mod store;
 
 use std::sync::Mutex;
