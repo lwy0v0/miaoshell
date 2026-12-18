@@ -1,0 +1,135 @@
+:root {
+  --bg: #0d1117;
+  --bg2: #11161d;
+  --panel: #161c24;
+  --panel2: #1b222b;
+  --border: #242e3a;
+  --border2: #2f3a49;
+  --text: #e6ecf3;
+  --muted: #8b98a9;
+  --faint: #5d6b7d;
+  --accent: #7c5cff;
+  --accent2: #4f8bff;
+  --ok: #43d39e;
+  --warn: #ffb454;
+  --danger: #ff6b6b;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f4f6fa;
+  --bg2: #eef1f7;
+  --panel: #ffffff;
+  --panel2: #f3f6fb;
+  --border: #e2e8f1;
+  --border2: #cfd9e6;
+  --text: #17202e;
+  --muted: #5b6b83;
+  --faint: #90a0b8;
+  --accent: #6b4eff;
+  --accent2: #3f7cf0;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  font-size: 13.5px;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code,
+.mono {
+  font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+}
+
+.btn {
+  border: 1px solid var(--border);
+  background: var(--panel2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn:hover {
+  background: var(--panel);
+  border-color: var(--border2);
+}
+
+.btn.primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.btn.ghost:hover {
+  background: var(--panel2);
+  color: var(--text);
+}
+
+.btn.danger {
+  color: var(--danger);
+}
+
+.btn.sm {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.input {
+  width: 100%;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--accent);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border2);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}

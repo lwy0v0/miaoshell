@@ -13,25 +13,40 @@ pub fn data_dir() -> PathBuf {
 fn resolve_data_dir() -> PathBuf {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
+    // 优先：%APPDATA%\miaoshell（标准的用户数据位置）
     if let Some(base) = std::env::var_os("APPDATA") {
         candidates.push(PathBuf::from(base).join("miaoshell"));
     }
+    // 其次：程序旁边的 miaoshell-data（%APPDATA% 写不进去时的兜底）
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("miaoshell-data"));
         }
     }
 
-    for dir in &candidates {
-        if is_writable_dir(dir) {
-            return dir.clone();
+    let chosen = match candidates.iter().find(|d| is_writable_dir(d)) {
+        Some(dir) => dir.clone(),
+        None => candidates
+            .first()
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from("miaoshell-data")),
+    };
+
+    // 首次使用某个位置时，把另一处已有的数据复制过来
+    for other in &candidates {
+        if other == &chosen {
+            continue;
+        }
+        for name in ["entries.json", "settings.json"] {
+            let src = other.join(name);
+            let dst = chosen.join(name);
+            if src.is_file() && !dst.exists() {
+                let _ = fs::copy(&src, &dst);
+            }
         }
     }
 
-    candidates
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| PathBuf::from("miaoshell-data"))
+    chosen
 }
 
 fn is_writable_dir(dir: &PathBuf) -> bool {

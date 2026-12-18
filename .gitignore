@@ -1,14 +1,14 @@
-# Rust
+# 依赖 / 构建产物
+node_modules/
+dist/
+.npm-cache/
 src-tauri/target/
-
-# .NET / WPF
-ui/bin/
-ui/obj/
 
 # 个人数据：自己的快捷命令 / 设置，不要上传
 entries.json
 settings.json
 *.personal.json
+miaoshell-data/
 
 # 与本项目无关的导出目录
 midi-exports/
