@@ -149,9 +149,57 @@ pub fn open_folder(dir: &str) -> Result<(), String> {
         .map_err(|e| format!("无法打开目录: {e}"))
 }
 
+const PICK_MARKER: &str = "MIAOPICK:";
+
+/// 从选择框的输出里提取目录。
+///
+/// PowerShell 的 stdout 有时会混进别的东西（比如别的程序写的一句话），所以：
+/// 1) 先找带 MIAOPICK: 前缀的那一行；
+/// 2) 从那一行的内容里，从后往前裁掉尾巴，直到裁出来的部分是一个真实存在的目录。
+fn extract_picked(text: &str) -> Option<String> {
+    let mut candidates: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix(PICK_MARKER) {
+            candidates.push(rest.trim());
+        }
+    }
+    if candidates.is_empty() {
+        // 兼容没有标记的输出
+        if let Some(first) = text.lines().map(|l| l.trim()).find(|l| !l.is_empty()) {
+            candidates.push(first);
+        }
+    }
+
+    for cand in candidates {
+        if cand.is_empty() {
+            continue;
+        }
+        if std::path::Path::new(cand).is_dir() {
+            return Some(cand.to_string());
+        }
+        let mut end = cand.len();
+        while end > 0 {
+            while end > 0 && !cand.is_char_boundary(end) {
+                end -= 1;
+            }
+            let piece = cand[..end].trim_end();
+            if !piece.is_empty() && std::path::Path::new(piece).is_dir() {
+                return Some(piece.to_string());
+            }
+            if end == 0 {
+                break;
+            }
+            end -= 1;
+        }
+    }
+    None
+}
+
 /// 用 Windows 系统自带的文件夹选择框（powershell + WinForms），不引入额外依赖。
 pub fn pick_folder() -> Result<Option<String>, String> {
-    let script = r#"
+    let script = format!(
+        r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -161,11 +209,12 @@ $form = New-Object System.Windows.Forms.Form
 $form.TopMost = $true
 $result = $dlg.ShowDialog($form)
 $form.Dispose()
-if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }
-"#;
+if ($result -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write('{PICK_MARKER}' + $dlg.SelectedPath) }}
+"#
+    );
 
     let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-STA", "-Command", script]);
+    cmd.args(["-NoProfile", "-STA", "-Command", &script]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -174,10 +223,14 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
     let out = cmd
         .output()
         .map_err(|e| format!("无法打开目录选择框: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(text))
-    }
+
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    crate::log::log(&format!(
+        "pick_folder raw stdout={:?} stderr={:?}",
+        raw.trim(),
+        err
+    ));
+
+    Ok(extract_picked(&raw))
 }
