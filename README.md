@@ -32,8 +32,12 @@ Windows 上的**快捷命令启动器**：把常去的项目目录和要跑的�
 npm install                # 若 npm 默认缓存目录不可写：npm install --cache .npm-cache
 npm run build              # vue-tsc + vite build → dist/
 cd src-tauri
-cargo build --release      # 生成 target/release/miaoshell-gui.exe 和 miaoshell.exe
+cargo build --release --features custom-protocol
+# 生成 target/release/miaoshell-gui.exe 和 miaoshell.exe
 ```
+
+> `--features custom-protocol` 不能省：Tauri 2 用这个特性区分生产/开发模式，不带它时窗口会去加载
+> `devUrl`（127.0.0.1:1420），生产包就会显示“无法访问此页面 / 拒绝连接”。用 `tauri build` 时 CLI 会自动加。
 
 也可以 `npm run dev` 起 Vite 开发服务器，然后 `cargo tauri dev`（需要 `@tauri-apps/cli`）。
 
